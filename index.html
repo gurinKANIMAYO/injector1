@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#090d16">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GameLoader">
+  <title>HTML Game Loader | about:blank ランチャー</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="40" height="40">
+        <div>
+          <h1>HTML Game Loader</h1>
+          <p class="subtitle">about:blank 自動起動 ・ iPad自動クローズ ・ オフライン対応</p>
+        </div>
+      </div>
+
+      <div class="status-badges">
+        <span id="deviceBadge" class="badge badge-neutral" title="現在の端末判定">端末確認中...</span>
+        <span id="networkBadge" class="badge badge-neutral" title="ネットワーク接続状態">接続確認中...</span>
+        <span id="swBadge" class="badge badge-neutral" title="Service Worker キャッシュ状態">SW確認中...</span>
+      </div>
+    </header>
+
+    <!-- ポップアップブロック時・手動起動用バナー -->
+    <section id="launchFallback" class="fallback-banner hidden" role="alert">
+      <div class="fallback-content">
+        <div class="fallback-text">
+          <strong>新しいタブが自動ブロックされました</strong>
+          <p id="fallbackMessage">ブラウザの仕様により自動オープンが制限されました。下のボタンをタップして <code>about:blank</code> で起動してください。</p>
+        </div>
+        <div class="fallback-actions">
+          <button id="manualLaunchBtn" class="btn btn-primary" type="button">about:blank で開く</button>
+          <button id="dismissFallbackBtn" class="btn btn-ghost" type="button">閉じる</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="main-grid">
+      <!-- 左カラム：アップロード＆直接貼り付け -->
+      <section class="panel upload-panel">
+        <div class="panel-header">
+          <h2>HTML を読み込む</h2>
+          <div class="tab-switch" role="tablist" aria-label="読み込み方法">
+            <button id="tabFileBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">ファイル選択</button>
+            <button id="tabPasteBtn" class="tab-btn" type="button" role="tab" aria-selected="false">コード貼り付け</button>
+          </div>
+        </div>
+
+        <!-- ファイル選択 / ドロップエリア -->
+        <div id="fileModePane" class="mode-pane">
+          <label id="dropZone" class="drop-zone" for="htmlFileInput">
+            <input id="htmlFileInput" type="file" accept=".html,.htm,text/html" multiple hidden>
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <p class="drop-title">HTMLファイルをドロップ、またはタップして選択</p>
+            <p class="drop-desc">アップロードすると自動で新しい <code>about:blank</code> が開き、ゲームを実行します</p>
+            <span class="btn btn-primary drop-cta">ファイルを選択 (.html / .htm)</span>
+          </label>
+
+          <div class="quick-actions">
+            <button id="demoGameBtn" class="btn btn-secondary" type="button">内蔵サンプルゲームでテスト起動</button>
+            <button id="reopenLastBtn" class="btn btn-ghost hidden" type="button">直前のゲームを再起動</button>
+          </div>
+        </div>
+
+        <!-- コード貼り付けエリア -->
+        <div id="pasteModePane" class="mode-pane hidden">
+          <div class="paste-form">
+            <input id="pasteTitleInput" class="text-input" type="text" placeholder="ゲームタイトル（任意・例: Block Puzzle）" maxlength="80">
+            <textarea id="pasteHtmlInput" class="code-textarea" placeholder="<!DOCTYPE html>&#10;<html>&#10;  <body>...</body>&#10;</html>" spellcheck="false"></textarea>
+            <div class="paste-actions">
+              <button id="launchPasteBtn" class="btn btn-primary" type="button">about:blank で起動</button>
+              <button id="clearPasteBtn" class="btn btn-ghost" type="button">クリア</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="toastArea" class="toast-area" aria-live="polite"></div>
+      </section>
+
+      <!-- 右カラム：動作設定 -->
+      <section class="panel settings-panel">
+        <div class="panel-header">
+          <h2>ローダー設定</h2>
+          <button id="resetSettingsBtn" class="btn btn-ghost btn-sm" type="button">初期設定に戻す</button>
+        </div>
+
+        <div class="settings-list">
+          <div class="setting-item">
+            <div class="setting-info">
+              <label for="autoCloseMode">ホーム戻り時の自動タブクローズ</label>
+              <p>バックグラウンド移行・ホーム画面へ戻った際に開いた <code>about:blank</code> タブを自動で閉じます。</p>
+            </div>
+            <select id="autoCloseMode" class="select-input">
+              <option value="ipad-only">iPad / iOS のみ（推奨）</option>
+              <option value="all">すべての端末で有効</option>
+              <option value="off">オフ</option>
+            </select>
+          </div>
+
+          <div class="setting-item setting-toggle-row">
+            <div class="setting-info">
+              <label for="autoLaunchToggle">アップロードと同時に自動起動</label>
+              <p>ファイル選択直後に <code>about:blank</code> を開きます。OFF時はライブラリ保存のみ行います。</p>
+            </div>
+            <label class="switch">
+              <input id="autoLaunchToggle" type="checkbox" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-item setting-toggle-row">
+            <div class="setting-info">
+              <label for="saveOfflineToggle">オフラインライブラリに自動保存</label>
+              <p>読み込んだHTMLをブラウザ（IndexedDB）へ保存し、オフラインでも再起動できます。</p>
+            </div>
+            <label class="switch">
+              <input id="saveOfflineToggle" type="checkbox" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-item setting-toggle-row">
+            <div class="setting-info">
+              <label for="parentGuardToggle">親タブ側からもクローズ連携</label>
+              <p>ローダー本体がバックグラウンドへ移った際にも子タブを閉じるよう試行します。</p>
+            </div>
+            <label class="switch">
+              <input id="parentGuardToggle" type="checkbox" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
+              <label for="customTitleInput">about:blank タブ名の上書き（任意）</label>
+              <p>空欄のままならHTML内の <code>&lt;title&gt;</code> をそのまま使用します。</p>
+            </div>
+            <input id="customTitleInput" class="text-input" type="text" placeholder="例: 新しいタブ / メモ" maxlength="60">
+          </div>
+        </div>
+
+        <div class="active-window-box" id="activeWindowBox">
+          <span class="dot"></span>
+          <span id="activeWindowStatus">起動中のゲームタブはありません</span>
+          <button id="forceCloseChildBtn" class="btn btn-danger btn-sm hidden" type="button">強制的に閉じる</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- 保存済みオフラインライブラリ -->
+    <section class="panel library-panel">
+      <div class="panel-header library-header">
+        <div>
+          <h2>オフライン ゲームライブラリ</h2>
+          <p class="panel-sub">オフライン環境でも保存済みのHTMLゲームをワンタップで起動できます</p>
+        </div>
+        <div class="library-controls">
+          <input id="librarySearchInput" class="text-input search-input" type="search" placeholder="ゲームを検索...">
+          <button id="clearLibraryBtn" class="btn btn-ghost btn-sm" type="button">すべて削除</button>
+        </div>
+      </div>
+
+      <div id="libraryGrid" class="library-grid"></div>
+      <div id="libraryEmpty" class="library-empty">
+        <p>保存されているHTMLゲームはまだありません。</p>
+        <p class="muted">上のエリアからHTMLファイルをアップロードすると、ここにオフライン用として保存されます。</p>
+      </div>
+    </section>
+
+    <footer class="footer-notes">
+      <details>
+        <summary>iPad での使い方・オフライン動作・自動クローズ仕様について</summary>
+        <ul>
+          <li><strong>iPad での自動クローズ:</strong> Safari / PWA で開いた <code>about:blank</code> タブに対し、<code>visibilitychange</code>（ホーム画面へ戻る・アプリ切替・画面ロック等）および <code>pagehide</code> を検知して <code>window.close()</code> を実行します。OS・ブラウザのセキュリティ仕様上、通常の「新規タブ」としてではなくこのローダー経由で開いたタブでのみ自動クローズが機能します。</li>
+          <li><strong>オフライン動作 (Service Worker):</strong> <code>https://</code> または <code>http://localhost</code> 環境で一度読み込むと、アプリ本体がキャッシュされ完全オフラインで動作します。iPad Safari の「共有 → ホーム画面に追加」でアプリ化するとさらに快適です（ローカルの <code>file://</code> 直開き時は Service Worker がブラウザ制限により無効になりますが、ローダー機能自体は利用可能です）。</li>
+          <li><strong>ポップアップ許可:</strong> iPad Safari で初回のみ「ポップアップがブロックされました」と出た場合は「許可」を選ぶか、表示される起動ボタンをタップしてください。</li>
+        </ul>
+      </details>
+    </footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

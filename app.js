@@ -2,6 +2,9 @@
   'use strict';
 
   const SETTINGS_KEY = 'html_game_loader_settings_v1';
+  const GAS_URL_KEY = 'html_game_loader_gas_url_v1';
+  const GAS_CATALOG_CACHE_KEY = 'html_game_loader_catalog_cache_v1';
+  const CATALOG_PAGE_SIZE = 60;
   const DB_NAME = 'html_game_loader_db';
   const DB_VERSION = 1;
   const STORE_NAME = 'games';
@@ -45,6 +48,17 @@
     activeWindowBox: document.getElementById('activeWindowBox'),
     activeWindowStatus: document.getElementById('activeWindowStatus'),
     forceCloseChildBtn: document.getElementById('forceCloseChildBtn'),
+    gasUrlInput: document.getElementById('gasUrlInput'),
+    gasLoadBtn: document.getElementById('gasLoadBtn'),
+    gasRefreshBtn: document.getElementById('gasRefreshBtn'),
+    gasStatusArea: document.getElementById('gasStatusArea'),
+    gasRepoFilter: document.getElementById('gasRepoFilter'),
+    gasSearchInput: document.getElementById('gasSearchInput'),
+    gasCountLabel: document.getElementById('gasCountLabel'),
+    gasCatalogGrid: document.getElementById('gasCatalogGrid'),
+    gasLoadMoreWrap: document.getElementById('gasLoadMoreWrap'),
+    gasLoadMoreBtn: document.getElementById('gasLoadMoreBtn'),
+    gasCatalogEmpty: document.getElementById('gasCatalogEmpty'),
     librarySearchInput: document.getElementById('librarySearchInput'),
     clearLibraryBtn: document.getElementById('clearLibraryBtn'),
     libraryGrid: document.getElementById('libraryGrid'),
@@ -54,6 +68,10 @@
   let settings = loadSettings();
   let dbInstance = null;
   let cachedGames = [];
+  let cachedGamesMap = new Map();
+  let gasCatalog = loadCachedGasCatalog(); // { games: [], repositories: [], fetchedAt: '' }
+  let gasDisplayLimit = CATALOG_PAGE_SIZE;
+  let gasLoading = false;
   let activeChildWindow = null;
   let activeChildTitle = '';
   let pendingLaunch = null; // { html, title }
@@ -67,6 +85,7 @@
 
   async function init() {
     applySettingsToUI();
+    restoreGasEndpointUI();
     updateDeviceBadge();
     updateNetworkBadge();
     bindEvents();
@@ -75,6 +94,13 @@
     await registerServiceWorker();
     await initDatabase();
     await refreshLibrary();
+    renderGasStatus();
+    populateGasRepoFilter();
+    renderGasCatalog();
+
+    if (el.gasUrlInput.value.trim() && navigator.onLine && gasCatalog.games.length === 0) {
+      fetchGasCatalog(false);
+    }
   }
 
   /* --------------------------------------------------
@@ -317,6 +343,25 @@
       await clearAllGames();
       await refreshLibrary();
       showToast('ライブラリを空にしました。');
+    });
+
+    // GAS エンドポイント・カタログ操作
+    el.gasUrlInput.addEventListener('change', () => {
+      saveGasUrl(el.gasUrlInput.value.trim());
+    });
+    el.gasLoadBtn.addEventListener('click', () => fetchGasCatalog(false));
+    el.gasRefreshBtn.addEventListener('click', () => fetchGasCatalog(true));
+    el.gasRepoFilter.addEventListener('change', () => {
+      gasDisplayLimit = CATALOG_PAGE_SIZE;
+      renderGasCatalog();
+    });
+    el.gasSearchInput.addEventListener('input', () => {
+      gasDisplayLimit = CATALOG_PAGE_SIZE;
+      renderGasCatalog();
+    });
+    el.gasLoadMoreBtn.addEventListener('click', () => {
+      gasDisplayLimit += CATALOG_PAGE_SIZE;
+      renderGasCatalog();
     });
 
     // 子ウィンドウからの通知 & 親タブ側のバックアップ監視
@@ -666,7 +711,9 @@
 
   async function refreshLibrary() {
     cachedGames = await getAllGames();
+    cachedGamesMap = new Map(cachedGames.map((g) => [g.id, g]));
     renderLibrary();
+    renderGasCatalog();
   }
 
   function renderLibrary() {
@@ -707,6 +754,15 @@
         launchHtmlInWindow(game.html, game.title || game.fileName, win);
       });
 
+      const downloadBtn = document.createElement('button');
+      downloadBtn.type = 'button';
+      downloadBtn.className = 'btn btn-secondary btn-sm';
+      downloadBtn.textContent = '.html';
+      downloadBtn.title = 'HTMLファイルとして端末へ保存';
+      downloadBtn.addEventListener('click', () => {
+        downloadHtmlFile(game.fileName || `${game.title || 'game'}.html`, game.html);
+      });
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn btn-danger btn-sm';
@@ -717,10 +773,372 @@
         showToast(`「${game.title || game.fileName}」を削除しました。`);
       });
 
-      actionsEl.append(playBtn, delBtn);
+      actionsEl.append(playBtn, downloadBtn, delBtn);
       card.append(titleEl, metaEl, actionsEl);
       el.libraryGrid.appendChild(card);
     }
+  }
+
+  /* --------------------------------------------------
+   * GAS エンドポイント連携・GitHub カタログ
+   * -------------------------------------------------- */
+  function restoreGasEndpointUI() {
+    try {
+      const saved = localStorage.getItem(GAS_URL_KEY) || '';
+      el.gasUrlInput.value = saved;
+    } catch {
+      // ignore
+    }
+  }
+
+  function saveGasUrl(url) {
+    try {
+      localStorage.setItem(GAS_URL_KEY, url);
+    } catch {
+      // ignore
+    }
+  }
+
+  function loadCachedGasCatalog() {
+    try {
+      const raw = localStorage.getItem(GAS_CATALOG_CACHE_KEY);
+      if (!raw) return { games: [], repositories: [], fetchedAt: '' };
+      const parsed = JSON.parse(raw);
+      return {
+        games: Array.isArray(parsed.games) ? parsed.games : [],
+        repositories: Array.isArray(parsed.repositories) ? parsed.repositories : [],
+        fetchedAt: parsed.fetchedAt || ''
+      };
+    } catch {
+      return { games: [], repositories: [], fetchedAt: '' };
+    }
+  }
+
+  function saveCachedGasCatalog(catalog) {
+    try {
+      localStorage.setItem(GAS_CATALOG_CACHE_KEY, JSON.stringify(catalog));
+    } catch {
+      // localStorage 容量上限時はキャッシュ保存のみスキップ
+    }
+  }
+
+  function buildGasEndpointUrl(params) {
+    const rawUrl = el.gasUrlInput.value.trim();
+    if (!rawUrl) {
+      throw new Error('GAS エンドポイントURLを入力してください。');
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error('有効なURL形式で入力してください。');
+    }
+
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('http:// または https:// で始まるURLを指定してください。');
+    }
+
+    saveGasUrl(rawUrl);
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        parsed.searchParams.set(k, String(v));
+      }
+    });
+    return parsed.toString();
+  }
+
+  async function fetchGasJson(params) {
+    const url = buildGasEndpointUrl(params);
+    const res = await fetch(url, { method: 'GET', redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`HTTPエラー (${res.status})`);
+    }
+    const data = await res.json();
+    if (!data || data.ok === false) {
+      throw new Error((data && data.error) ? data.error : 'GAS からエラーが返されました。');
+    }
+    return data;
+  }
+
+  async function fetchGasCatalog(forceRefresh) {
+    if (gasLoading) return;
+    gasLoading = true;
+    el.gasLoadBtn.disabled = true;
+    el.gasRefreshBtn.disabled = true;
+    el.gasLoadBtn.textContent = '取得中...';
+
+    try {
+      const data = await fetchGasJson({
+        action: 'list',
+        repo: 'all',
+        refresh: forceRefresh ? '1' : ''
+      });
+
+      gasCatalog = {
+        games: Array.isArray(data.games) ? data.games : [],
+        repositories: Array.isArray(data.repositories) ? data.repositories : [],
+        fetchedAt: data.fetchedAt || new Date().toISOString()
+      };
+      saveCachedGasCatalog(gasCatalog);
+
+      gasDisplayLimit = CATALOG_PAGE_SIZE;
+      populateGasRepoFilter();
+      renderGasStatus();
+      renderGasCatalog();
+      showToast(`GAS から ${gasCatalog.games.length} 件のゲームを取得しました。`);
+    } catch (err) {
+      console.error('GAS catalog fetch failed:', err);
+      showToast(err.message || 'カタログ取得に失敗しました。', true);
+    } finally {
+      gasLoading = false;
+      el.gasLoadBtn.disabled = false;
+      el.gasRefreshBtn.disabled = false;
+      el.gasLoadBtn.textContent = 'カタログ取得';
+    }
+  }
+
+  function populateGasRepoFilter() {
+    const current = el.gasRepoFilter.value || 'all';
+    el.gasRepoFilter.innerHTML = '<option value="all">すべてのリポジトリ</option>';
+
+    const repos = gasCatalog.repositories || [];
+    for (const repo of repos) {
+      const opt = document.createElement('option');
+      opt.value = repo.id;
+      opt.textContent = `${repo.label} (${repo.count || 0})`;
+      el.gasRepoFilter.appendChild(opt);
+    }
+
+    if (Array.from(el.gasRepoFilter.options).some((o) => o.value === current)) {
+      el.gasRepoFilter.value = current;
+    }
+  }
+
+  function renderGasStatus() {
+    const repos = gasCatalog.repositories || [];
+    if (repos.length === 0) {
+      el.gasStatusArea.classList.add('hidden');
+      el.gasStatusArea.innerHTML = '';
+      return;
+    }
+
+    el.gasStatusArea.classList.remove('hidden');
+    el.gasStatusArea.innerHTML = '';
+
+    for (const repo of repos) {
+      const badge = document.createElement('span');
+      if (repo.ok) {
+        badge.className = 'badge badge-success';
+        badge.textContent = `${repo.label}: ${repo.count}件`;
+      } else {
+        badge.className = 'badge badge-danger';
+        badge.textContent = `${repo.label}: 取得失敗`;
+        badge.title = repo.error || '取得エラー';
+      }
+      el.gasStatusArea.appendChild(badge);
+    }
+  }
+
+  function makeGasGameId(game) {
+    return `gas:${game.repoId}:${game.path}`;
+  }
+
+  function renderGasCatalog() {
+    const repoFilter = el.gasRepoFilter.value || 'all';
+    const query = el.gasSearchInput.value.trim().toLowerCase();
+    const allGames = gasCatalog.games || [];
+
+    const filtered = allGames.filter((g) => {
+      if (repoFilter !== 'all' && g.repoId !== repoFilter) return false;
+      if (!query) return true;
+      return (g.name || '').toLowerCase().includes(query) ||
+             (g.path || '').toLowerCase().includes(query) ||
+             (g.repoLabel || '').toLowerCase().includes(query);
+    });
+
+    if (allGames.length === 0) {
+      el.gasCountLabel.textContent = '未取得';
+    } else {
+      el.gasCountLabel.textContent = `${filtered.length} / ${allGames.length} 件`;
+    }
+
+    el.gasCatalogGrid.innerHTML = '';
+    el.gasCatalogEmpty.classList.toggle('hidden', filtered.length > 0);
+
+    const visible = filtered.slice(0, gasDisplayLimit);
+    el.gasLoadMoreWrap.classList.toggle('hidden', filtered.length <= visible.length);
+    if (filtered.length > visible.length) {
+      el.gasLoadMoreBtn.textContent = `さらに表示（残り ${filtered.length - visible.length} 件）`;
+    }
+
+    for (const game of visible) {
+      const recordId = makeGasGameId(game);
+      const savedRecord = cachedGamesMap.get(recordId);
+
+      const card = document.createElement('article');
+      card.className = 'game-card';
+
+      const badgesEl = document.createElement('div');
+      badgesEl.className = 'game-card-badges';
+
+      const repoPill = document.createElement('span');
+      repoPill.className = 'mini-pill mini-pill-repo';
+      repoPill.textContent = game.repoLabel || game.repoId;
+      badgesEl.appendChild(repoPill);
+
+      if (savedRecord) {
+        const savedPill = document.createElement('span');
+        savedPill.className = 'mini-pill mini-pill-saved';
+        savedPill.textContent = 'オフライン保存済み';
+        badgesEl.appendChild(savedPill);
+      }
+
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'game-card-title';
+      titleEl.textContent = game.name || game.path;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'game-card-meta';
+      metaEl.innerHTML =
+        `<span>${escapeHtml(game.path)}</span>` +
+        `<span>${formatBytes(game.size)}</span>`;
+
+      const actionsEl = document.createElement('div');
+      actionsEl.className = 'game-card-actions';
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'btn btn-primary btn-sm';
+      playBtn.textContent = savedRecord ? '開く (about:blank)' : 'DLして開く';
+      playBtn.addEventListener('click', () => downloadAndLaunchGasGame(game, playBtn));
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-secondary btn-sm';
+      saveBtn.textContent = savedRecord ? '再DL' : '保存';
+      saveBtn.addEventListener('click', () => downloadGasGameOnly(game, saveBtn));
+
+      const fileDlBtn = document.createElement('button');
+      fileDlBtn.type = 'button';
+      fileDlBtn.className = 'btn btn-ghost btn-sm';
+      fileDlBtn.textContent = '.html';
+      fileDlBtn.title = 'HTMLファイルとして端末にダウンロード';
+      fileDlBtn.addEventListener('click', () => exportGasGameAsFile(game, fileDlBtn));
+
+      actionsEl.append(playBtn, saveBtn, fileDlBtn);
+      card.append(badgesEl, titleEl, metaEl, actionsEl);
+      el.gasCatalogGrid.appendChild(card);
+    }
+  }
+
+  async function fetchGasGameRecord(game, persistToLibrary) {
+    const data = await fetchGasJson({
+      action: 'fetch',
+      repo: game.repoId,
+      path: game.path
+    });
+    const record = {
+      id: makeGasGameId(game),
+      title: data.title || game.name,
+      fileName: data.fileName || game.path.split('/').pop() || 'game.html',
+      size: data.size || new Blob([data.html]).size,
+      html: data.html,
+      updatedAt: Date.now()
+    };
+    if (persistToLibrary) {
+      await saveGameRecord(record);
+      await refreshLibrary();
+    }
+    return record;
+  }
+
+  async function downloadAndLaunchGasGame(game, btnEl) {
+    const recordId = makeGasGameId(game);
+    const existing = cachedGamesMap.get(recordId);
+
+    // クリックイベント内で同期的に about:blank を開く（ポップアップブロック対策）
+    const win = openBlankWindow();
+
+    if (existing) {
+      launchHtmlInWindow(existing.html, existing.title || game.name, win);
+      return;
+    }
+
+    if (win) {
+      writeLoadingSplash(win, `${game.name} をダウンロード中...`);
+    }
+
+    const origText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = 'DL中...';
+
+    try {
+      const record = await fetchGasGameRecord(game, settings.saveOffline);
+      launchHtmlInWindow(record.html, record.title, win);
+    } catch (err) {
+      console.error('GAS game launch failed:', err);
+      if (win && !win.closed) win.close();
+      showToast(err.message || 'ゲームのダウンロードに失敗しました。', true);
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
+
+  async function downloadGasGameOnly(game, btnEl) {
+    const origText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '保存中...';
+
+    try {
+      const record = await fetchGasGameRecord(game, true);
+      showToast(`「${record.title}」をオフラインライブラリに保存しました。`);
+    } catch (err) {
+      console.error('GAS save failed:', err);
+      showToast(err.message || '保存に失敗しました。', true);
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
+
+  async function exportGasGameAsFile(game, btnEl) {
+    const existing = cachedGamesMap.get(makeGasGameId(game));
+    if (existing) {
+      downloadHtmlFile(existing.fileName, existing.html);
+      return;
+    }
+
+    const origText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = '...';
+
+    try {
+      const record = await fetchGasGameRecord(game, settings.saveOffline);
+      downloadHtmlFile(record.fileName, record.html);
+    } catch (err) {
+      console.error('GAS file export failed:', err);
+      showToast(err.message || 'ダウンロードに失敗しました。', true);
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
+
+  function downloadHtmlFile(fileName, htmlContent) {
+    const safeName = (fileName || 'game.html').replace(/[\\/:*?"<>|]+/g, '_');
+    const finalName = /\.(html?|xhtml)$/i.test(safeName) ? safeName : `${safeName}.html`;
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = finalName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`「${finalName}」をダウンロードしました。`);
   }
 
   /* --------------------------------------------------

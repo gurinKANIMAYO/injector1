@@ -707,3 +707,135 @@ code {
     width: 100%;
   }
 }
+
+/* GAS Catalog */
+.catalog-header {
+  align-items: flex-start;
+}
+
+.catalog-endpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 280px;
+  justify-content: flex-end;
+}
+
+.gas-url-input {
+  min-width: 240px;
+  max-width: 440px;
+  min-height: 36px;
+  flex: 1;
+}
+
+.gas-status-area {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+
+.catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.catalog-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1;
+}
+
+.catalog-repo-select {
+  width: auto;
+  min-width: 210px;
+  min-height: 36px;
+}
+
+.game-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mini-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.mini-pill-repo {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.mini-pill-saved {
+  color: var(--success);
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+.gas-setup-guide {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.gas-setup-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gas-setup-guide ol {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gas-setup-guide a {
+  color: var(--accent-sky);
+}
+
+@media (max-width: 720px) {
+  .catalog-endpoint-bar {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .gas-url-input {
+    max-width: none;
+    width: 100%;
+  }
+
+  .catalog-repo-select {
+    width: 100%;
+  }
+}

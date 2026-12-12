@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'html-game-loader-v1.1.0';
+const CACHE_VERSION = 'html-game-loader-v1.3.0';
 const CORE_ASSETS = [
   './',
   './index.html',

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const SETTINGS_KEY = 'html_game_loader_settings_v1';
+  const SETTINGS_KEY = 'html_game_loader_settings_v2';
   const GAS_URL_KEY = 'html_game_loader_gas_url_v1';
   const GAS_CATALOG_CACHE_KEY = 'html_game_loader_catalog_cache_v1';
   const CATALOG_PAGE_SIZE = 60;
@@ -10,6 +10,7 @@
   const STORE_NAME = 'games';
 
   const DEFAULT_SETTINGS = {
+    injectMode: 'blob', // 'blob' | 'iframe' | 'direct'
     autoCloseMode: 'ipad-only', // 'ipad-only' | 'all' | 'off'
     autoLaunch: true,
     saveOffline: true,
@@ -39,6 +40,7 @@
     launchPasteBtn: document.getElementById('launchPasteBtn'),
     clearPasteBtn: document.getElementById('clearPasteBtn'),
     toastArea: document.getElementById('toastArea'),
+    injectModeSelect: document.getElementById('injectModeSelect'),
     autoCloseMode: document.getElementById('autoCloseMode'),
     autoLaunchToggle: document.getElementById('autoLaunchToggle'),
     saveOfflineToggle: document.getElementById('saveOfflineToggle'),
@@ -76,6 +78,7 @@
   let activeChildTitle = '';
   let pendingLaunch = null; // { html, title }
   let lastLaunchedGame = null; // { html, title }
+  let activeBlobUrls = [];
   let toastTimer = null;
 
   /* --------------------------------------------------
@@ -141,6 +144,12 @@
   }
 
   async function registerServiceWorker() {
+    if (window.__STANDALONE_HTML__) {
+      el.swBadge.textContent = '単体HTMLモード（1ファイル完結）';
+      el.swBadge.className = 'badge badge-info';
+      return;
+    }
+
     if (window.location.protocol === 'file:') {
       el.swBadge.textContent = 'file:// モード（SW対象外）';
       el.swBadge.className = 'badge badge-warning';
@@ -189,6 +198,7 @@
   }
 
   function applySettingsToUI() {
+    el.injectModeSelect.value = settings.injectMode;
     el.autoCloseMode.value = settings.autoCloseMode;
     el.autoLaunchToggle.checked = settings.autoLaunch;
     el.saveOfflineToggle.checked = settings.saveOffline;
@@ -244,15 +254,12 @@
     el.demoGameBtn.addEventListener('click', () => {
       const demoHtml = buildDemoGameHtml();
       const title = 'Neon Dodger (テスト用ゲーム)';
-      // クリックイベント内で同期的に開く
-      const win = openBlankWindow();
-      launchHtmlInWindow(demoHtml, title, win);
+      launchHtmlSync(demoHtml, title);
     });
 
     el.reopenLastBtn.addEventListener('click', () => {
       if (!lastLaunchedGame) return;
-      const win = openBlankWindow();
-      launchHtmlInWindow(lastLaunchedGame.html, lastLaunchedGame.title, win);
+      launchHtmlSync(lastLaunchedGame.html, lastLaunchedGame.title);
     });
 
     // コード貼り付け起動
@@ -262,8 +269,8 @@
         showToast('HTMLコードを入力してください。', true);
         return;
       }
-      const win = openBlankWindow();
       const title = el.pasteTitleInput.value.trim() || extractHtmlTitle(rawHtml) || 'Pasted HTML Game';
+      launchHtmlSync(rawHtml, title);
 
       if (settings.saveOffline) {
         await saveGameRecord({
@@ -276,8 +283,6 @@
         });
         await refreshLibrary();
       }
-
-      launchHtmlInWindow(rawHtml, title, win);
     });
 
     el.clearPasteBtn.addEventListener('click', () => {
@@ -288,15 +293,20 @@
     // フォールバック手動起動
     el.manualLaunchBtn.addEventListener('click', () => {
       if (!pendingLaunch) return;
-      const win = openBlankWindow();
       const target = pendingLaunch;
       hideFallbackBanner();
-      launchHtmlInWindow(target.html, target.title, win);
+      launchHtmlSync(target.html, target.title);
     });
 
     el.dismissFallbackBtn.addEventListener('click', hideFallbackBanner);
 
     // 設定変更
+    el.injectModeSelect.addEventListener('change', () => {
+      settings.injectMode = el.injectModeSelect.value;
+      saveSettings();
+      showToast('HTML注入方式を更新しました。');
+    });
+
     el.autoCloseMode.addEventListener('change', () => {
       settings.autoCloseMode = el.autoCloseMode.value;
       saveSettings();
@@ -364,18 +374,13 @@
       renderGasCatalog();
     });
 
-    // 子ウィンドウからの通知 & 親タブ側のバックアップ監視
+    // 子ウィンドウからの通知 & 親タブクローズ時の連携
+    // （※ 親タブが裏へ回る visibilitychange 時は子タブをプレイ中のため閉じない）
     window.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'HTML_LOADER_CHILD_HIDDEN') {
         if (settings.parentGuard && shouldAutoCloseOnThisDevice()) {
           closeActiveChildWindow('ホーム戻り/非表示検知によりタブを閉じました。');
         }
-      }
-    });
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden' && settings.parentGuard && shouldAutoCloseOnThisDevice()) {
-        closeActiveChildWindow();
       }
     });
 
@@ -411,7 +416,7 @@
     if (tryImmediateOpen && settings.autoLaunch) {
       preOpenedWindow = openBlankWindow();
       if (preOpenedWindow) {
-        writeLoadingSplash(preOpenedWindow, htmlFiles[0].name);
+        showLoadingPlaceholder(preOpenedWindow, htmlFiles[0].name);
       }
     }
 
@@ -464,19 +469,75 @@
     }
   }
 
-  function writeLoadingSplash(win, label) {
+  function showLoadingPlaceholder(win, label) {
     try {
-      win.document.open();
-      win.document.write(
-        `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>読み込み中...</title></head>` +
-        `<body style="margin:0;height:100vh;display:grid;place-items:center;background:#090d16;color:#e2e8f0;font-family:sans-serif;">` +
-        `<div style="text-align:center"><p style="font-size:18px;margin:0 0 8px;">HTMLを読み込み中...</p>` +
-        `<p style="font-size:13px;color:#94a3b8;margin:0;">${escapeHtml(label)}</p></div></body></html>`
-      );
-      win.document.close();
+      if (!win || !win.document || !win.document.body) return;
+      win.document.title = '読み込み中...';
+      win.document.body.style.cssText =
+        'margin:0;height:100vh;display:grid;place-items:center;background:#050811;color:#e2e8f0;font-family:sans-serif;';
+      win.document.body.innerHTML =
+        `<div style="text-align:center;padding:24px;">` +
+        `<p style="font-size:18px;font-weight:700;margin:0 0 8px;">HTMLを読み込み中...</p>` +
+        `<p style="font-size:13px;color:#94a3b8;margin:0;">${escapeHtml(label)}</p>` +
+        `</div>`;
     } catch {
       // ignore
     }
+  }
+
+  function createGameBlobUrl(rawHtml, customTitle) {
+    const finalHtml = prepareGameHtml(rawHtml, customTitle);
+    const blob = new Blob([finalHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    activeBlobUrls.push(url);
+    if (activeBlobUrls.length > 20) {
+      const oldest = activeBlobUrls.shift();
+      if (oldest) URL.revokeObjectURL(oldest);
+    }
+    setTimeout(() => {
+      const idx = activeBlobUrls.indexOf(url);
+      if (idx !== -1) activeBlobUrls.splice(idx, 1);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }, 60000);
+    return url;
+  }
+
+  function launchHtmlSync(rawHtml, title) {
+    lastLaunchedGame = { html: rawHtml, title };
+    el.reopenLastBtn.classList.remove('hidden');
+
+    if (settings.injectMode === 'blob') {
+      const blobUrl = createGameBlobUrl(rawHtml, settings.customTitle || '');
+      let win = null;
+      try {
+        win = window.open(blobUrl, '_blank');
+      } catch {
+        win = null;
+      }
+      if (!win) {
+        showFallbackBanner(rawHtml, title);
+        showToast('ポップアップがブロックされました。上のボタンから起動できます。', true);
+        return;
+      }
+      hideFallbackBanner();
+      try {
+        win.focus();
+      } catch {
+        // ignore
+      }
+      activeChildWindow = win;
+      activeChildTitle = settings.customTitle || title || 'HTML Game';
+      updateActiveWindowUI();
+      showToast(`「${title}」を新しいタブで起動しました。`);
+      return;
+    }
+
+    const win = openBlankWindow();
+    launchHtmlInWindow(rawHtml, title, win);
   }
 
   function launchHtmlInWindow(rawHtml, title, targetWin) {
@@ -492,12 +553,21 @@
 
     hideFallbackBanner();
 
-    const finalHtml = prepareGameHtml(rawHtml, settings.customTitle || '');
+    const effectiveTitle = settings.customTitle || title || 'HTML Game';
 
     try {
-      targetWin.document.open();
-      targetWin.document.write(finalHtml);
-      targetWin.document.close();
+      if (settings.injectMode === 'blob') {
+        const blobUrl = createGameBlobUrl(rawHtml, settings.customTitle || '');
+        targetWin.location.replace(blobUrl);
+      } else if (settings.injectMode === 'direct') {
+        const finalHtml = prepareGameHtml(rawHtml, settings.customTitle || '');
+        targetWin.document.open();
+        targetWin.document.write(finalHtml);
+        targetWin.document.close();
+      } else {
+        launchViaIframeShell(targetWin, rawHtml, effectiveTitle);
+      }
+
       try {
         targetWin.focus();
       } catch {
@@ -505,19 +575,109 @@
       }
 
       activeChildWindow = targetWin;
-      activeChildTitle = settings.customTitle || title;
+      activeChildTitle = effectiveTitle;
       updateActiveWindowUI();
-      showToast(`「${title}」を about:blank で起動しました。`);
+      showToast(`「${title}」を新しいタブで起動しました。`);
     } catch (err) {
-      console.error('Failed to write HTML into about:blank:', err);
+      console.error('Failed to launch HTML in new tab:', err);
       showFallbackBanner(rawHtml, title);
-      showToast('about:blank への書き込みに失敗しました。手動ボタンをお試しください。', true);
+      showToast('新しいタブの起動に失敗しました。手動ボタンをお試しください。', true);
+    }
+  }
+
+  function launchViaIframeShell(targetWin, rawHtml, shellTitle) {
+    const safeTitle = escapeHtml(shellTitle);
+    const autoCloseTag = settings.autoCloseMode === 'off'
+      ? ''
+      : buildAutoCloseScriptTag(settings.autoCloseMode);
+
+    const shellHtml = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>${safeTitle}</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050811;
+    }
+    #gameFrame {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #ffffff;
+    }
+    #loaderMask {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: grid;
+      place-items: center;
+      background: #050811;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      transition: opacity 0.18s ease;
+    }
+  </style>
+</head>
+<body>
+  <div id="loaderMask">読み込み中...</div>
+  <iframe id="gameFrame" allow="autoplay; fullscreen; gamepad; pointer-lock; clipboard-read; clipboard-write" allowfullscreen></iframe>
+  ${autoCloseTag}
+</body>
+</html>`;
+
+    targetWin.document.open();
+    targetWin.document.write(shellHtml);
+    targetWin.document.close();
+
+    const frame = targetWin.document.getElementById('gameFrame');
+    const mask = targetWin.document.getElementById('loaderMask');
+
+    const hideMaskAndFocus = () => {
+      try {
+        if (mask && mask.parentNode) {
+          mask.style.opacity = '0';
+          setTimeout(() => {
+            if (mask.parentNode) mask.parentNode.removeChild(mask);
+          }, 180);
+        }
+        if (frame) {
+          frame.focus();
+          if (frame.contentWindow) frame.contentWindow.focus();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    if (frame) {
+      frame.addEventListener('load', hideMaskAndFocus, { once: true });
+      frame.srcdoc = String(rawHtml || '');
+      // 念のため load が遅延してもマスクが残らないようフォールバック
+      setTimeout(hideMaskAndFocus, 1800);
     }
   }
 
   /* --------------------------------------------------
-   * HTML加工 & iPad自動クローズスクリプト注入
+   * HTML加工 & iPad自動クローズスクリプト注入 (直接書込モード用)
    * -------------------------------------------------- */
+  function insertBeforeLastTag(html, tagName, snippet) {
+    const lower = html.toLowerCase();
+    const closeTag = `</${tagName}>`;
+    const idx = lower.lastIndexOf(closeTag);
+    if (idx === -1) return null;
+    return `${html.slice(0, idx)}${snippet}\n${html.slice(idx)}`;
+  }
+
   function prepareGameHtml(rawHtml, customTitle) {
     let html = String(rawHtml || '');
 
@@ -525,7 +685,7 @@
     if (customTitle) {
       const safeTitle = escapeHtml(customTitle);
       if (/<title[^>]*>[\s\S]*?<\/title>/i.test(html)) {
-        html = html.replace(/<title[^>]*>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+        html = html.replace(/<title[^>]*>[\s\S]*?<\/title>/i, () => `<title>${safeTitle}</title>`);
       } else if (/<head[^>]*>/i.test(html)) {
         html = html.replace(/<head[^>]*>/i, (match) => `${match}\n<title>${safeTitle}</title>`);
       } else {
@@ -539,12 +699,12 @@
 
     const injectedScript = buildAutoCloseScriptTag(settings.autoCloseMode);
 
-    if (/<\/body>/i.test(html)) {
-      return html.replace(/<\/body>/i, `${injectedScript}\n</body>`);
-    }
-    if (/<\/html>/i.test(html)) {
-      return html.replace(/<\/html>/i, `${injectedScript}\n</html>`);
-    }
+    const beforeBody = insertBeforeLastTag(html, 'body', injectedScript);
+    if (beforeBody !== null) return beforeBody;
+
+    const beforeHtml = insertBeforeLastTag(html, 'html', injectedScript);
+    if (beforeHtml !== null) return beforeHtml;
+
     return `${html}\n${injectedScript}`;
   }
 
@@ -630,7 +790,7 @@
   function showFallbackBanner(html, title) {
     pendingLaunch = { html, title };
     el.fallbackMessage.innerHTML =
-      `「<strong>${escapeHtml(title)}</strong>」の自動オープンがブラウザにブロックされました。下のボタンをタップして <code>about:blank</code> で開いてください。`;
+      `「<strong>${escapeHtml(title)}</strong>」の自動オープンがブラウザにブロックされました。下のボタンをタップして新しいタブで開いてください。`;
     el.launchFallback.classList.remove('hidden');
   }
 
@@ -748,10 +908,9 @@
       const playBtn = document.createElement('button');
       playBtn.type = 'button';
       playBtn.className = 'btn btn-primary btn-sm';
-      playBtn.textContent = 'about:blank で起動';
+      playBtn.textContent = '新しいタブで起動';
       playBtn.addEventListener('click', () => {
-        const win = openBlankWindow();
-        launchHtmlInWindow(game.html, game.title || game.fileName, win);
+        launchHtmlSync(game.html, game.title || game.fileName);
       });
 
       const downloadBtn = document.createElement('button');
@@ -1010,7 +1169,7 @@
       const playBtn = document.createElement('button');
       playBtn.type = 'button';
       playBtn.className = 'btn btn-primary btn-sm';
-      playBtn.textContent = savedRecord ? '開く (about:blank)' : 'DLして開く';
+      playBtn.textContent = savedRecord ? '開く' : 'DLして開く';
       playBtn.addEventListener('click', () => downloadAndLaunchGasGame(game, playBtn));
 
       const saveBtn = document.createElement('button');
@@ -1057,16 +1216,16 @@
     const recordId = makeGasGameId(game);
     const existing = cachedGamesMap.get(recordId);
 
-    // クリックイベント内で同期的に about:blank を開く（ポップアップブロック対策）
-    const win = openBlankWindow();
-
     if (existing) {
-      launchHtmlInWindow(existing.html, existing.title || game.name, win);
+      launchHtmlSync(existing.html, existing.title || game.name);
       return;
     }
 
+    // クリックイベント内で同期的に受け皿タブを開く（ポップアップブロック対策）
+    const win = openBlankWindow();
+
     if (win) {
-      writeLoadingSplash(win, `${game.name} をダウンロード中...`);
+      showLoadingPlaceholder(win, `${game.name} をダウンロード中...`);
     }
 
     const origText = btnEl.textContent;
@@ -1186,11 +1345,13 @@
 
   function showToast(msg, isWarning = false) {
     el.toastArea.textContent = msg;
-    el.toastArea.style.color = isWarning ? '#fbbf24' : '#38bdf8';
+    el.toastArea.classList.remove('hidden');
+    el.toastArea.classList.toggle('is-warning', Boolean(isWarning));
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
+      el.toastArea.classList.add('hidden');
       el.toastArea.textContent = '';
-    }, 4500);
+    }, 4200);
   }
 
   function buildDemoGameHtml() {

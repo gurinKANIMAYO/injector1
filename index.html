@@ -3,27 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#090d16">
+  <meta name="theme-color" content="#050811">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="GameLoader">
-  <title>HTML Game Loader | about:blank ランチャー</title>
+  <meta name="apple-mobile-web-app-title" content="HTML Injector">
+  <title>HTML Game Injector | オフライン対応HTMLローダー</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <div class="bg-grid" aria-hidden="true"></div>
   <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
   <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
 
   <div class="app-shell">
+    <!-- ヘッダーバー -->
     <header class="top-bar">
       <div class="brand">
-        <img src="./icon.svg" alt="" class="brand-icon" width="40" height="40">
-        <div>
-          <h1>HTML Game Loader</h1>
-          <p class="subtitle">about:blank 自動起動 ・ iPad自動クローズ ・ オフライン対応</p>
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="40" height="40" fill="none">
+            <defs>
+              <linearGradient id="logoBg" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0f172a"/>
+                <stop offset="100%" stop-color="#1e1b4b"/>
+              </linearGradient>
+              <linearGradient id="logoAccent" x1="8" y1="8" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38bdf8"/>
+                <stop offset="55%" stop-color="#818cf8"/>
+                <stop offset="100%" stop-color="#c084fc"/>
+              </linearGradient>
+            </defs>
+            <rect width="40" height="40" rx="11" fill="url(#logoBg)" stroke="url(#logoAccent)" stroke-opacity="0.45" stroke-width="1.2"/>
+            <path d="M14 12.8c0-1.1 1.2-1.8 2.2-1.2l11.5 6.9c.9.5.9 1.9 0 2.4l-11.5 6.9c-1 .6-2.2-.1-2.2-1.2V12.8z" fill="url(#logoAccent)"/>
+            <path d="M11 30.5h18" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-opacity="0.7"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>HTML Game Injector</h1>
+            <span class="version-pill">v1.3</span>
+          </div>
+          <p class="subtitle">新タブ自動起動 ・ iPad自動クローズ ・ オフライン &amp; GAS カタログ対応</p>
         </div>
       </div>
 
@@ -37,22 +59,33 @@
     <!-- ポップアップブロック時・手動起動用バナー -->
     <section id="launchFallback" class="fallback-banner hidden" role="alert">
       <div class="fallback-content">
+        <div class="fallback-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
         <div class="fallback-text">
-          <strong>新しいタブが自動ブロックされました</strong>
-          <p id="fallbackMessage">ブラウザの仕様により自動オープンが制限されました。下のボタンをタップして <code>about:blank</code> で起動してください。</p>
+          <strong>新しいタブの自動起動がブロックされました</strong>
+          <p id="fallbackMessage">ブラウザの仕様により自動オープンが制限されました。下のボタンをタップして新しいタブで起動してください。</p>
         </div>
         <div class="fallback-actions">
-          <button id="manualLaunchBtn" class="btn btn-primary" type="button">about:blank で開く</button>
+          <button id="manualLaunchBtn" class="btn btn-primary" type="button">新しいタブで開く</button>
           <button id="dismissFallbackBtn" class="btn btn-ghost" type="button">閉じる</button>
         </div>
       </div>
     </section>
 
+    <!-- メインインジェクションワークスペース -->
     <main class="main-grid">
-      <!-- 左カラム：アップロード＆直接貼り付け -->
+      <!-- 左カラム：アップロード＆コード貼付 -->
       <section class="panel upload-panel">
         <div class="panel-header">
-          <h2>HTML を読み込む</h2>
+          <div class="panel-title-group">
+            <span class="panel-kicker">INJECTOR CORE</span>
+            <h2>HTML を読み込む</h2>
+          </div>
           <div class="tab-switch" role="tablist" aria-label="読み込み方法">
             <button id="tabFileBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">ファイル選択</button>
             <button id="tabPasteBtn" class="tab-btn" type="button" role="tab" aria-selected="false">コード貼り付け</button>
@@ -63,21 +96,40 @@
         <div id="fileModePane" class="mode-pane">
           <label id="dropZone" class="drop-zone" for="htmlFileInput">
             <input id="htmlFileInput" type="file" accept=".html,.htm,text/html" multiple hidden>
-            <div class="drop-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-              </svg>
+            <div class="drop-ring" aria-hidden="true">
+              <div class="drop-icon">
+                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
             </div>
             <p class="drop-title">HTMLファイルをドロップ、またはタップして選択</p>
-            <p class="drop-desc">アップロードすると自動で新しい <code>about:blank</code> が開き、ゲームを実行します</p>
-            <span class="btn btn-primary drop-cta">ファイルを選択 (.html / .htm)</span>
+            <p class="drop-desc">アップロード直後に新しいタブを開いてHTMLゲームを実行します</p>
+            <span class="btn btn-primary drop-cta">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+              ファイルを選択 (.html / .htm)
+            </span>
           </label>
 
           <div class="quick-actions">
-            <button id="demoGameBtn" class="btn btn-secondary" type="button">内蔵サンプルゲームでテスト起動</button>
-            <button id="reopenLastBtn" class="btn btn-ghost hidden" type="button">直前のゲームを再起動</button>
+            <button id="demoGameBtn" class="btn btn-secondary" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+              </svg>
+              内蔵サンプルゲームでテスト起動
+            </button>
+            <button id="reopenLastBtn" class="btn btn-ghost hidden" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"/>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+              </svg>
+              直前のゲームを再起動
+            </button>
           </div>
         </div>
 
@@ -87,27 +139,40 @@
             <input id="pasteTitleInput" class="text-input" type="text" placeholder="ゲームタイトル（任意・例: Block Puzzle）" maxlength="80">
             <textarea id="pasteHtmlInput" class="code-textarea" placeholder="<!DOCTYPE html>&#10;<html>&#10;  <body>...</body>&#10;</html>" spellcheck="false"></textarea>
             <div class="paste-actions">
-              <button id="launchPasteBtn" class="btn btn-primary" type="button">about:blank で起動</button>
+              <button id="launchPasteBtn" class="btn btn-primary" type="button">新しいタブで起動</button>
               <button id="clearPasteBtn" class="btn btn-ghost" type="button">クリア</button>
             </div>
           </div>
         </div>
-
-        <div id="toastArea" class="toast-area" aria-live="polite"></div>
       </section>
 
-      <!-- 右カラム：動作設定 -->
+      <!-- 右カラム：動作設定＆モニター -->
       <section class="panel settings-panel">
         <div class="panel-header">
-          <h2>ローダー設定</h2>
+          <div class="panel-title-group">
+            <span class="panel-kicker">PREFERENCES</span>
+            <h2>インジェクター設定</h2>
+          </div>
           <button id="resetSettingsBtn" class="btn btn-ghost btn-sm" type="button">初期設定に戻す</button>
         </div>
 
         <div class="settings-list">
           <div class="setting-item">
             <div class="setting-info">
+              <label for="injectModeSelect">起動方式</label>
+              <p>標準はブラウザ上で画面が白くならず最も安定する <code>Blob URL</code> 方式です。</p>
+            </div>
+            <select id="injectModeSelect" class="select-input">
+              <option value="blob">Blob URL 別タブ方式（推奨・最も安定）</option>
+              <option value="iframe">about:blank + iframe 方式</option>
+              <option value="direct">about:blank + 直接書込方式</option>
+            </select>
+          </div>
+
+          <div class="setting-item">
+            <div class="setting-info">
               <label for="autoCloseMode">ホーム戻り時の自動タブクローズ</label>
-              <p>バックグラウンド移行・ホーム画面へ戻った際に開いた <code>about:blank</code> タブを自動で閉じます。</p>
+              <p>バックグラウンド移行・ホーム画面へ戻った際に開いたゲームタブを閉じます。</p>
             </div>
             <select id="autoCloseMode" class="select-input">
               <option value="ipad-only">iPad / iOS のみ（推奨）</option>
@@ -119,7 +184,7 @@
           <div class="setting-item setting-toggle-row">
             <div class="setting-info">
               <label for="autoLaunchToggle">アップロードと同時に自動起動</label>
-              <p>ファイル選択直後に <code>about:blank</code> を開きます。OFF時はライブラリ保存のみ行います。</p>
+              <p>選択直後に新しいタブを開きます。OFF時はライブラリ保存のみ行います。</p>
             </div>
             <label class="switch">
               <input id="autoLaunchToggle" type="checkbox" checked>
@@ -141,7 +206,7 @@
           <div class="setting-item setting-toggle-row">
             <div class="setting-info">
               <label for="parentGuardToggle">親タブ側からもクローズ連携</label>
-              <p>ローダー本体がバックグラウンドへ移った際にも子タブを閉じるよう試行します。</p>
+              <p>子タブから通知を受けた際や親終了時に子タブを閉じるよう試行します。</p>
             </div>
             <label class="switch">
               <input id="parentGuardToggle" type="checkbox" checked>
@@ -151,7 +216,7 @@
 
           <div class="setting-item">
             <div class="setting-info">
-              <label for="customTitleInput">about:blank タブ名の上書き（任意）</label>
+              <label for="customTitleInput">タブ名の上書き（任意）</label>
               <p>空欄のままならHTML内の <code>&lt;title&gt;</code> をそのまま使用します。</p>
             </div>
             <input id="customTitleInput" class="text-input" type="text" placeholder="例: 新しいタブ / メモ" maxlength="60">
@@ -169,9 +234,10 @@
     <!-- GAS エンドポイント連携：GitHub ゲームカタログ -->
     <section class="panel catalog-panel">
       <div class="panel-header catalog-header">
-        <div>
+        <div class="panel-title-group">
+          <span class="panel-kicker">REMOTE REPOSITORY</span>
           <h2>オンライン ゲームカタログ (GAS連携)</h2>
-          <p class="panel-sub">Google Apps Script 経由で GitHub リポジトリからHTMLゲームを検索・ダウンロード・起動します</p>
+          <p class="panel-sub">Google Apps Script 経由で GitHub リポジトリからHTMLゲームを検索・DL・起動します</p>
         </div>
         <div class="catalog-endpoint-bar">
           <input id="gasUrlInput" class="text-input gas-url-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
@@ -189,7 +255,7 @@
           </select>
           <input id="gasSearchInput" class="text-input search-input" type="search" placeholder="カタログからゲームを検索...">
         </div>
-        <span id="gasCountLabel" class="muted">未取得</span>
+        <span id="gasCountLabel" class="count-pill">未取得</span>
       </div>
 
       <div id="gasCatalogGrid" class="library-grid"></div>
@@ -217,7 +283,8 @@
     <!-- 保存済みオフラインライブラリ -->
     <section class="panel library-panel">
       <div class="panel-header library-header">
-        <div>
+        <div class="panel-title-group">
+          <span class="panel-kicker">OFFLINE VAULT</span>
           <h2>オフライン ゲームライブラリ</h2>
           <p class="panel-sub">オフライン環境でも保存済みのHTMLゲームをワンタップで起動できます</p>
         </div>
@@ -230,7 +297,7 @@
       <div id="libraryGrid" class="library-grid"></div>
       <div id="libraryEmpty" class="library-empty">
         <p>保存されているHTMLゲームはまだありません。</p>
-        <p class="muted">上のエリアからHTMLファイルをアップロードすると、ここにオフライン用として保存されます。</p>
+        <p class="muted">上のエリアからHTMLファイルをアップロード、またはGASカタログから保存するとここに表示されます。</p>
       </div>
     </section>
 
@@ -238,13 +305,16 @@
       <details>
         <summary>iPad での使い方・オフライン動作・自動クローズ仕様について</summary>
         <ul>
-          <li><strong>iPad での自動クローズ:</strong> Safari / PWA で開いた <code>about:blank</code> タブに対し、<code>visibilitychange</code>（ホーム画面へ戻る・アプリ切替・画面ロック等）および <code>pagehide</code> を検知して <code>window.close()</code> を実行します。OS・ブラウザのセキュリティ仕様上、通常の「新規タブ」としてではなくこのローダー経由で開いたタブでのみ自動クローズが機能します。</li>
+          <li><strong>iPad での自動クローズ:</strong> Safari / PWA からこのローダー経由で開いたタブに対し、<code>visibilitychange</code>（ホーム画面へ戻る・アプリ切替・画面ロック等）および <code>pagehide</code> を検知して <code>window.close()</code> を実行します。OS・ブラウザのセキュリティ仕様上、通常の「新規タブ」としてではなくこのローダー経由で開いたタブでのみ自動クローズが機能します。</li>
           <li><strong>オフライン動作 (Service Worker):</strong> <code>https://</code> または <code>http://localhost</code> 環境で一度読み込むと、アプリ本体がキャッシュされ完全オフラインで動作します。iPad Safari の「共有 → ホーム画面に追加」でアプリ化するとさらに快適です（ローカルの <code>file://</code> 直開き時は Service Worker がブラウザ制限により無効になりますが、ローダー機能自体は利用可能です）。</li>
           <li><strong>ポップアップ許可:</strong> iPad Safari で初回のみ「ポップアップがブロックされました」と出た場合は「許可」を選ぶか、表示される起動ボタンをタップしてください。</li>
         </ul>
       </details>
     </footer>
   </div>
+
+  <!-- フローティングトースト通知 -->
+  <div id="toastArea" class="toast-floating hidden" aria-live="polite" role="status"></div>
 
   <script src="./app.js"></script>
 </body>
